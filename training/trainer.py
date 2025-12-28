@@ -4,9 +4,24 @@ import numpy as np
 import os
 import pandas as pd
 import random
+import io
 from typing import Tuple, Dict, Any
 from datetime import datetime
 from sklearn.preprocessing import StandardScaler
+import sys
+from pathlib import Path
+
+# Add parent directory to path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from lib.save_next_result_to_firebase import (
+    save_model_params_to_firebase,
+    get_model_params_from_firebase,
+)
+from lib.save_model_to_firestore import (
+    upload_model_to_firebase,
+    download_model_from_firebase,
+)
 
 CHECKPOINT_DIR = 'QuantModelBackend/checkpoints'
 
@@ -158,26 +173,38 @@ class LSTM_Trainer(Trainer):
     }
     return results
 
-  def clear_model_params(self):
-    file_path = os.path.join(self.checkpoint_dir, 'model_params.txt')
-    if os.path.exists(file_path):
-      os.remove(file_path)
+  # def clear_model_params(self):
+  #   file_path = os.path.join(self.checkpoint_dir, 'model_params.txt')
+  #   if os.path.exists(file_path):
+  #     os.remove(file_path)
 
-  def save_model(self, params: str, model_name: str):
+  def save_model(self, params: str, model_name: str, model_number: int):
 
-    file_path = os.path.join(self.checkpoint_dir, 'model_params.txt')
+    # file_path = os.path.join(self.checkpoint_dir, 'model_params.txt')
+    # 
+    # if os.path.exists(file_path):
+    #   with open(file_path, 'a') as f:
+    #     f.writelines(params + '\n')
+    # else:
+    #   with open(file_path, 'w') as f:
+    #     f.writelines(params + '\n')
 
-    if os.path.exists(file_path):
-      with open(file_path, 'a') as f:
-        f.writelines(params + '\n')
-    else:
-      with open(file_path, 'w') as f:
-        f.writelines(params + '\n')
+    # # Save model locally
+    # local_model_path = os.path.join(self.checkpoint_dir, model_name)
+    # torch.save(self.model.state_dict(), local_model_path)
+    # print(f"✅ Model saved locally: {local_model_path}")
+    save_model_params_to_firebase(model_name, params)
+    # Upload to Firebase Storage
+    upload_model_to_firebase(self.model, model_name, model_number)
 
-    torch.save(self.model.state_dict(), os.path.join(self.checkpoint_dir, model_name))
-
-  def load_model(self, model_name: str):
-    self.model.load_state_dict(torch.load(os.path.join(self.checkpoint_dir, model_name)))
+  def load_model(self, model_name: str, model_number: int):
+    # Download model bytes from Firebase
+    model_bytes = download_model_from_firebase(model_name, model_number)
+    
+    # Load using torch.load
+    buffer = io.BytesIO(model_bytes)
+    state_dict = torch.load(buffer, weights_only=False)
+    self.model.load_state_dict(state_dict)
 
   def get_next_price(self, data: pd.Series):
     if data is None:

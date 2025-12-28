@@ -1,0 +1,25 @@
+{
+  "functions": [
+    {
+      "codebase": "default",
+      "disallowLegacyRuntimeConfig": true,
+      "ignore": [
+        "venv",
+        ".venv",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local",
+        "checkpoints/**",
+        "models/**",
+        "training/**",
+        "strategies/**",
+        "*.pth",
+        "logs/**",
+        ".DS_Store"
+      ],
+      "source": ".",
+      "runtime": "python313"
+    }
+  ]
+}

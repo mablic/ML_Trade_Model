@@ -1,11 +1,7 @@
-"""
-Data loading and preprocessing utilities
-Handles fetching, cleaning, and preprocessing market data
-"""
-
 import yfinance as yf
 import pandas as pd
 import numpy as np
+import pytz
 from typing import Tuple, Optional
 
 
@@ -36,6 +32,15 @@ class DataLoader:
         auto_adjust=True
       )
       self.df.columns = self.df.columns.droplevel(1)
+      
+      # Convert index to CST timezone
+      if self.df.index.tz is None:
+        # Naive datetime, assume UTC
+        self.df.index = self.df.index.tz_localize('UTC').tz_convert('US/Central')
+      else:
+        # Already has timezone info, convert to CST
+        self.df.index = self.df.index.tz_convert('US/Central')
+      
       return self.df
     except Exception as e:
       print(f"✗ Error loading data: {e}")

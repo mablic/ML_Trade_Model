@@ -30,3 +30,13 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+#firebase
+lib/autotrader.json
+
+# checkpoints
+checkpoints/
+
+# logs
+logs/
+*.log

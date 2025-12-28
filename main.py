@@ -6,10 +6,30 @@ import torch
 import numpy as np
 import pandas as pd
 import os
+import pytz
+from lib.save_next_result_to_firebase import get_model_params_from_firebase, save_position_to_firebase
 
-def get_data(ticker: str = "AAPL", interval: str = "15m", start_date: str = None, end_date: str = None):
+MODEL_TICKER = "AAPL"
+MODEL_NAME = f"LSTM_Strategy_A_{MODEL_TICKER}"
+INTERVAL = "15m"
+MV_LOW_RANGE = 5
+MV_LOW_STEP = 11
+MV_HIGH_RANGE = 21
+LOOKBACK_PERIODS_RANGE = 3
+LOOKBACK_PERIODS_STEP = 11
+SIMULATIONS = 100
 
-  data_loader = DataLoader("AAPL", "15m", start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d"))
+def get_data(
+    ticker: str = MODEL_TICKER, 
+    interval: str = INTERVAL, 
+    start_date: str = None, 
+    end_date: str = None):
+  
+  cst = pytz.timezone('US/Central')
+  start_utc = cst.localize(start_date).astimezone(pytz.UTC).strftime('%Y-%m-%d')
+  end_utc = cst.localize(end_date).astimezone(pytz.UTC).strftime('%Y-%m-%d')
+
+  data_loader = DataLoader(ticker, interval, start_utc, end_utc)
   data_loader.load_data()
   return data_loader
 
@@ -17,29 +37,31 @@ def MLP_Strategy_A_Selection():
   pass
 
 def LSTM_Strategy_A_Selection():
-
-  mv_low_range = 3
-  mv_low_step = 11
-  mv_high_range = 21
-  lookback_periods_range = 3
-  lookback_periods_step = 11
-  simulations = 100
+  mv_low_range = MV_LOW_RANGE
+  mv_low_step = MV_LOW_STEP
+  mv_high_range = MV_HIGH_RANGE
+  lookback_periods_range = LOOKBACK_PERIODS_RANGE
+  lookback_periods_step = LOOKBACK_PERIODS_STEP
+  simulations = SIMULATIONS
 
   end_date = datetime.now()
   start_date = end_date - timedelta(days=50)
 
   data_loader = get_data(
-    ticker="AAPL",
-    interval="15m",
+    ticker=MODEL_TICKER,
+    interval=INTERVAL,
     start_date=start_date,
     end_date=end_date
   )
 
   results = {}
-
+  current_combination = 0
+  
   for mv_low in range(mv_low_range, mv_low_step):
     for mv_high in range(mv_low+1, mv_high_range):
       for lookback_periods in range(lookback_periods_range, lookback_periods_step):
+        current_combination += 1
+        
         data_loader.add_features_mv(low=mv_low, high=mv_high)
         data_loader.add_features_volume()
         data_loader.add_direction()
@@ -60,20 +82,19 @@ def LSTM_Strategy_A_Selection():
           features=['MV_Change_Percent', 'Volume_Change', 'Direction']
         )
         result = lstm_trainer.train(epochs=100)
-        results[mv_low, mv_high, lookback_periods] = result['accuracy']
-
+        accuracy = result['accuracy']
+        results[mv_low, mv_high, lookback_periods] = accuracy
+        print(f"Testing params: mv_low={mv_low}, mv_high={mv_high}, lookback={lookback_periods}")
   # find the best 10 results
-  # stayablility testing
+  # stability testing
   sorted_results = sorted(results.items(), key=lambda x: x[1], reverse=True)
   best_10_results = sorted_results[:10]
+  
+  stability_results = {}
   stability_results = {}
 
-  print(f"Best 10 results: {best_10_results}")
-  print(f"Stability testing...")
-
-  for result in best_10_results:
+  for idx, result in enumerate(best_10_results, 1):
     mv_low, mv_high, lookback_periods = result[0]
-    print(f"Stability testing for {mv_low}, {mv_high}, {lookback_periods}...")
     for run in range(simulations):
       data_loader.add_features_mv(low=mv_low, high=mv_high)
       data_loader.add_features_volume()
@@ -97,30 +118,26 @@ def LSTM_Strategy_A_Selection():
       if key not in stability_results:
         stability_results[key] = []
       stability_results[key].append(result['accuracy'])
-
+    mean_acc = np.mean(stability_results[key])
+    std_acc = np.std(stability_results[key])
+    print(f"Stability results: mv_low={mv_low}, mv_high={mv_high}, lookback={lookback_periods}, mean_acc={mean_acc}, std_acc={std_acc}")
 
   final_results = {}
-  print(f"Final results: {final_results}")
   for result in stability_results:
     if result not in final_results:
       final_results[result] = []
-    print(f"Final results for {result}: {np.mean(stability_results[result]):.2%} ± {np.std(stability_results[result]):.2%}")
-    final_results[result].append(np.mean(stability_results[result]))
-    final_results[result].append(np.std(stability_results[result]))
+    mean_acc = np.mean(stability_results[result])
+    std_acc = np.std(stability_results[result])
+    final_results[result].append(mean_acc)
+    final_results[result].append(std_acc)
 
   sorted_final_results = sorted(
     final_results.items(), 
     key=lambda x: (-x[1][0], x[1][1])
   )
   top_three_results = sorted_final_results[:3]
-
-  for result in top_three_results:
-    print(f"Top three results: {result[0][0]}, {result[0][1]}, {result[0][2]}")
-    print(f"Final results: {result[1][0]:.2%} ± {result[1][1]:.2%}")
-
-  lstm_trainer.clear_model_params()
+  
   for i, result in enumerate(top_three_results):
-    print(f"Testing {i+1} of 3...")
     mv_low, mv_high, lookback_periods = result[0]
     data_loader.add_features_mv(low=mv_low, high=mv_high)
     data_loader.add_features_volume()
@@ -140,16 +157,17 @@ def LSTM_Strategy_A_Selection():
       features=['MV_Change_Percent', 'Volume_Change', 'Direction']
     )
     result = lstm_trainer.train(epochs=100)
-    params = f"{mv_low},{mv_high},{lookback_periods}"
-    lstm_trainer.save_model(params, f"LSTM_Strategy_A_{i+1}.pth")
-
-
+    params = {f"params{i+1}": f"{mv_low},{mv_high},{lookback_periods}"}
+    lstm_trainer.save_model(params, MODEL_NAME, i+1)
+    print(f"Saved model: mv_low={mv_low}, mv_high={mv_high}, lookback={lookback_periods}")
+    
 def load_next_data(mv_low: int, mv_high: int):
-  end_date = datetime.now()
-  start_date = end_date - timedelta(days=1)
+  end_date = datetime.now() + timedelta(days=1)
+  start_date = end_date - timedelta(days=7)
+
   data_loader = get_data(
-    ticker="AAPL",
-    interval="15m",
+    ticker=MODEL_TICKER,
+    interval=INTERVAL,
     start_date=start_date,
     end_date=end_date
   )
@@ -159,14 +177,15 @@ def load_next_data(mv_low: int, mv_high: int):
   data = data_loader.get_df()
   data = data.dropna()
 
-  return data
+  return data.iloc[-1]
 
 def backtest():
   end_date = datetime.now()
   start_date = end_date - timedelta(days=50)
+
   data_loader = get_data(
-    ticker="AAPL",
-    interval="15m",
+    ticker=MODEL_TICKER,
+    interval=INTERVAL,
     start_date=start_date,
     end_date=end_date
   )
@@ -221,39 +240,70 @@ def backtest_calculate_profit(lagging_periods: int = 0):
   df_results = backtest()
   profit = 0
   entry_price = 0
+  entry_date = None
   total_profit = 0
   lagging_count = 0
-  trades =[]
+  trades = []
 
   for i in range(len(df_results)):
     row = df_results.iloc[i]
+    current_date = df_results.index[i]
+    
     if entry_price == 0 and row['Result_Sum'] == 1 and lagging_count == lagging_periods:
+      # OPEN POSITION
       entry_price = row['Close']
-      trades.append(entry_price)
+      entry_date = current_date
+      
+      trades.append({'entry': entry_price, 'date': entry_date})
+      
     elif entry_price != 0 and row['Result_Sum'] == 0 and lagging_count == lagging_periods:
+      # CLOSE POSITION
       exit_price = row['Close']
       profit = exit_price - entry_price
       total_profit += profit
+      
       entry_price = 0
+      entry_date = None
       lagging_count = 0
+      
     elif entry_price != 0 and row['Result_Sum'] == 0 and lagging_count < lagging_periods:
       lagging_count += 1
+  
   return total_profit
 
 def make_predictions_on_next_data():
-  params = []
-  with open(os.path.join(CHECKPOINT_DIR, 'model_params.txt'), 'r') as f:
-    for line in f:
-      mv_low, mv_high, lookback_periods = line.split(',')
-      params.append([int(mv_low), int(mv_high), int(lookback_periods)])
-
-  print(f"Params: {params}")
-  results = []
+  params = get_model_params_from_firebase(MODEL_NAME)
+  
+  results = {}
   for i, param in enumerate(params):
-    mv_low, mv_high, lookback_periods = param
+    mv_low, mv_high, lookback_periods = map(int, param.split(','))
     data = load_next_data(mv_low, mv_high)
-    results.append(make_prediction(data, i+1))
-  return sum(results) >= 2
+    result = make_prediction(data, i+1)
+    date_key = data.name.strftime('%Y-%m-%d %H:%M:%S')
+    if date_key not in results:
+      results[date_key] = 0
+    results[date_key] += result
+
+  vote_sum = results[date_key] if date_key in results else 0
+  trade_decision = 'BUY' if vote_sum >= 2 else 'SELL'
+  
+  candle_data = {
+    'date': date_key,
+    'open': data['Open'],
+    'high': data['High'],
+    'low': data['Low'],
+    'close': data['Close'],
+    'volume': data['Volume'],
+    'trade_position': trade_decision,
+  }
+  save_position_to_firebase(
+    MODEL_NAME, 
+    candle_data, 
+    MODEL_TICKER, 
+    date_key,
+    date_key
+  )
+  # return results
 
 def make_prediction(
     data: DataLoader, 
@@ -262,7 +312,6 @@ def make_prediction(
     Volume_Change: str = 'Volume_Change',
     Direction: str = 'Direction'
   ):
-    
     # Create model FIRST
     model = LSTM_Strategy_A(input_size=3, hidden_size=64)
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
@@ -271,8 +320,8 @@ def make_prediction(
     lstm_trainer = LSTM_Trainer(data=data)
     lstm_trainer.setup_model(model, optimizer, criterion) 
     
-    model_name = f"LSTM_Strategy_A_{model_number}.pth"
-    lstm_trainer.load_model(model_name)
+    model_name = MODEL_NAME
+    lstm_trainer.load_model(model_name, model_number)
     
     # If data is a Series (single row), use directly; otherwise get last row
     if len(data.shape) == 1:
@@ -284,17 +333,57 @@ def make_prediction(
     else:
         selected_data = data[[MV_Change_Percent, Volume_Change, Direction]].iloc[-1]
     
-    result = lstm_trainer.get_next_price(selected_data)
-    # print(f"Result: {result}")
+    prediction = lstm_trainer.get_next_price(selected_data)
 
-    return int(result)
+    return prediction
+
+
+def load_history_data():
+  end_date = datetime.now() - timedelta(days=2)
+  start_date = end_date - timedelta(days=3)
+
+  data_loader = get_data(
+    ticker=MODEL_TICKER,
+    interval=INTERVAL,
+    start_date=start_date,
+    end_date=end_date
+  )
+  data = data_loader.get_df()
+  data = data.dropna()
+
+  start_date_key = data.index[0].strftime('%Y-%m-%d %H:%M:%S')
+  end_date_key = data.index[-1].strftime('%Y-%m-%d %H:%M:%S')
+
+  for i in range(len(data)):
+    row = data.iloc[i]
+    date_key = row.name.strftime('%Y-%m-%d %H:%M:%S')
+    
+    # Prepare data in correct format
+    candle_data = {
+      'date': date_key,
+      'open': float(row['Open']),
+      'high': float(row['High']),
+      'low': float(row['Low']),
+      'close': float(row['Close']),
+      'volume': float(row['Volume']),
+      'trade_position': ""
+    }
+    
+    save_position_to_firebase(
+      MODEL_NAME, 
+      candle_data, 
+      MODEL_TICKER, 
+      start_date_key,
+      end_date_key
+    )
+
+  return data
 
 if __name__ == "__main__":
-  # LSTM_Strategy_A_Selection()
-  # make_prediction()
+  LSTM_Strategy_A_Selection()
   # make_predictions_on_next_data()
-
-  for i in range(5):
-    profit = backtest_calculate_profit(lagging_periods=i)
-    print(f"Lagging periods: {i}, Profit: {profit}")
+  # load_history_data()
+  # pass
+  # for i in range(5):
+  #   profit = backtest_calculate_profit(lagging_periods=i)
 
