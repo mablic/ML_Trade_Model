@@ -1,273 +1,482 @@
 # QuantModel Backend
 
-A machine learning-powered trading strategy system that uses LSTM neural networks to predict stock price movements and execute trading decisions.
+A production-ready, cloud-deployed machine learning trading system that uses LSTM neural networks to predict stock price movements and execute automated trading decisions. The system runs on Google Cloud Run with automated scheduling and integrates with Firebase for data persistence.
 
-## Overview
+## 🚀 Overview
 
-QuantModelBackend is a Python-based trading system that leverages deep learning to:
+QuantModelBackend is a fully automated Python-based trading system that:
 
-- Train LSTM models on historical stock data
-- Test multiple model configurations for stability
-- Backtest trading strategies to calculate profitability
-- Predict next-day trading signals (UP/DOWN)
+- **Trains** LSTM models on historical stock data with hyperparameter optimization
+- **Tests** model stability through Monte Carlo simulations
+- **Predicts** trading signals every 15 minutes during market hours
+- **Executes** automated trading decisions based on ensemble model predictions
+- **Stores** all data, models, and results in Firebase (Firestore + Storage)
+- **Deploys** on Google Cloud Run with automated scheduling via Cloud Scheduler
 
-## Architecture
+## 📋 Table of Contents
 
-The backend is organized into modular components:
+- [Architecture](#architecture)
+- [Core Components](#core-components)
+- [Deployment](#deployment)
+- [Firebase Integration](#firebase-integration)
+- [Automated Scheduling](#automated-scheduling)
+- [Local Development](#local-development)
+- [API Endpoints](#api-endpoints)
+- [Configuration](#configuration)
+
+## 🏗️ Architecture
 
 ```
 QuantModelBackend/
-├── models/              # Neural network model definitions
-│   ├── lstm_strategy_a.py
-│   └── mlp_strategy_a.py
-├── training/            # Model training and evaluation logic
-│   ├── trainer.py       # LSTM_Trainer and MLP_Trainer classes
-│   └── checkpoint/      # Saved models and parameters
-├── data/                # Data loading and preprocessing
-│   └── data_loader.py   # DataLoader class for yfinance data
-├── strategies/          # Base strategy classes
-│   └── base_strategy.py
-├── main.py              # Main execution and orchestration
-├── config.py            # Configuration constants
-└── requirements.txt     # Python dependencies
+├── models/                    # Neural network model definitions
+│   └── lstm_strategy_a.py     # LSTM model architecture
+├── training/                  # Model training and evaluation
+│   ├── trainer.py             # LSTM_Trainer class
+│   └── __init__.py
+├── data/                      # Data loading and preprocessing
+│   └── data_loader.py         # DataLoader for yfinance integration
+├── lib/                       # Firebase and utility modules
+│   ├── firebase_init.py       # Firebase Admin SDK initialization
+│   ├── save_model_to_firestore.py    # Model upload/download
+│   └── save_next_result_to_firebase.py  # Position and trade data storage
+├── cloud_run_server.py        # Cloud Run HTTP server
+├── main.py                    # Core trading logic and functions
+├── Dockerfile                 # Container configuration
+├── requirements.txt           # Python dependencies
+├── deploy_cloud_run.sh        # Deployment script
+└── setup_cloud_run_schedulers.sh  # Scheduler setup script
 ```
 
-## Core Components
+### System Flow
+
+```
+┌─────────────────┐
+│ Cloud Scheduler │  (Every 15 min, Mon-Fri, 8:01 AM - 4:46 PM CST)
+└────────┬────────┘
+         │ HTTP POST
+         ▼
+┌─────────────────┐
+│  Cloud Run      │  (trading-predictions service)
+│  HTTP Server    │
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│  main.py        │  make_predictions_on_next_data()
+│  - Fetch data   │
+│  - Run models   │
+│  - Make decision│
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐
+│   Firebase      │
+│  - Firestore    │  (positions, trades, strategy data)
+│  - Storage      │  (model files)
+└─────────────────┘
+```
+
+## 🔧 Core Components
 
 ### 1. **LSTM_Strategy_A_Selection()**
 
-Performs comprehensive model selection and stability testing:
+Performs comprehensive model selection and training:
 
-- **Hyperparameter Search**: Tests combinations of:
+- **Hyperparameter Search**: Grid search over:
 
-  - `mv_low`: Moving average lookback (3-10)
-  - `mv_high`: Moving average window (4-20)
-  - `lookback_periods`: LSTM sequence length (3-10)
+  - `mv_low`: Moving average lookback period (5-15)
+  - `mv_high`: Moving average window (6-20)
+  - `lookback_periods`: LSTM sequence length (3-13)
 
-- **Stability Testing**: Runs 100 simulations for each promising model to ensure consistent performance
-
-- **Model Selection**: Identifies top 3 best-performing models based on:
+- **Stability Testing**: Runs 100 Monte Carlo simulations per configuration
+- **Model Selection**: Selects top 3 models based on:
 
   - Mean accuracy across runs
-  - Standard deviation (lower is more stable)
-  - Returns: Sorted by highest accuracy and lowest variance
+  - Standard deviation (lower = more stable)
+  - Consistent performance
 
-- **Output**: Saves best 3 models to `checkpoints/` and their parameters to `model_params.txt`
+- **Output**:
+  - Saves top 3 models to Firebase Storage
+  - Stores model parameters in Firestore
+  - Updates strategy configuration
 
-### 2. **backtest()**
-
-Generates predictions on historical data using trained models:
-
-- **Data Preparation**: Loads 50 days of 15-minute AAPL data
-- **Feature Engineering**:
-
-  - Moving average changes (MV_Change_Percent)
-  - Volume changes
-  - Price direction (1 = up, 0 = down)
-
-- **Prediction**: Each of the 3 models predicts price direction
-- **Aggregation**: Results combined as "Result_Sum"
-
-  - `1` = Buy signal (≥2 out of 3 models predict UP)
-  - `0` = Sell/Hold signal (<2 models predict UP)
-
-- **Output**: DataFrame with:
-  - Date (index)
-  - Close price
-  - Individual model predictions
-  - Aggregated signal (Result_Sum)
-
-### 3. **calculate_profit(df_results)**
-
-Calculates total P&L from backtest results:
-
-- **Logic**:
-
-  - **Entry**: When Result_Sum = 1 (BUY signal), record entry price
-  - **Exit**: When Result_Sum = 0 (SELL signal), calculate profit = exit_price - entry_price
-  - **Accumulate**: Sum all trade profits for total return
-
-- **Parameters**:
-
-  - `df_results`: DataFrame from backtest()
-  - `lagging_periods`: Delay before acting on signal (default: 0)
-
-- **Output**: Total profit in dollars
-
-### 4. **make_prediction(data, model_number, feature_names)**
-
-Loads a trained model and makes a single price direction prediction:
-
-- **Inputs**:
-
-  - `data`: Market data (Price, Volume, Direction, etc.)
-  - `model_number`: Which of 3 models to use (1, 2, or 3)
-  - Feature column names for input normalization
-
-- **Process**:
-
-  1. Load LSTM model from checkpoint
-  2. Extract 3 features (MV_Change_Percent, Volume_Change, Direction)
-  3. Forward pass through LSTM
-  4. Return binary prediction (0 or 1)
-
-- **Output**: Integer prediction (0 = DOWN, 1 = UP)
-
-### 5. **load_next_data(mv_low, mv_high)**
-
-Fetches latest market data with features for prediction:
-
-- Loads past 1 day of 15-min data
-- Computes all required features
-- Returns clean DataFrame ready for prediction
-
-### 6. **make_predictions_on_next_data()**
-
-Gets next-day trading signal from all 3 models:
-
-- Loads latest data
-- Runs predictions through 3 best models
-- **Signal**: BUY if ≥2 models predict UP, otherwise HOLD/SELL
-
-- **Output**: Boolean (True = BUY, False = HOLD)
-
-## Workflow
-
-### Training Phase
-
-```
-LSTM_Strategy_A_Selection()
-  ├─ Grid search hyperparameters
-  ├─ Train LSTM for each combination
-  ├─ Run 100 stability tests
-  ├─ Rank by accuracy & stability
-  └─ Save top 3 models → checkpoints/
-```
-
-### Backtesting Phase
-
-```
-backtest()
-  ├─ Load historical data (50 days)
-  ├─ Generate predictions for each 15-min candle
-  ├─ Aggregate 3 model predictions
-  └─ Return signal history with prices
-     │
-     └─→ calculate_profit()
-           ├─ Simulate trades (Entry @ BUY, Exit @ SELL)
-           ├─ Calculate P&L per trade
-           └─ Return total profit
-```
-
-### Live Trading Phase
-
-```
-make_predictions_on_next_data()
-  ├─ Fetch latest market data
-  ├─ Run 3 models
-  ├─ Aggregate predictions
-  └─ Return tomorrow's action (BUY/HOLD)
-```
-
-## Key Features
-
-### Feature Engineering
-
-- **MV_Change_Percent**: Percentage change in moving averages (trend strength)
-- **Volume_Change**: Ratio of current to previous volume (momentum)
-- **Direction**: Whether previous candle closed UP (1) or DOWN (0)
-
-### Model Ensemble
-
-- Uses 3 independent LSTM models trained on different lookback periods
-- Majority voting (2+ agree) reduces false signals
-- More robust than single model predictions
-
-### Input Validation
-
-- Automatic data cleaning (removes NaN values)
-- Feature normalization within LSTM
-- Type checking for single-row (Series) vs multi-row (DataFrame) inputs
-
-## Setup & Usage
-
-### Installation
-
-```bash
-cd QuantModelBackend
-pip install -r requirements.txt
-```
-
-### Running Model Selection
+**Usage:**
 
 ```python
 from main import LSTM_Strategy_A_Selection
-LSTM_Strategy_A_Selection()  # Takes ~30 min for full search
+LSTM_Strategy_A_Selection()  # Takes ~30-60 minutes
 ```
 
-### Running Backtest
+### 2. **make_predictions_on_next_data()**
 
-```python
-from main import backtest, calculate_profit
-df_results = backtest()
-total_profit = calculate_profit(df_results)
-print(f"Backtest P&L: ${total_profit:.2f}")
+Main prediction function called by Cloud Run:
+
+- **Data Fetching**: Loads latest 15-minute market data
+- **Feature Engineering**: Computes:
+
+  - `MV_Change_Percent`: Moving average trend
+  - `Volume_Change`: Volume momentum
+  - `Direction`: Price direction indicator
+
+- **Ensemble Prediction**:
+
+  - Runs all 3 trained models
+  - Aggregates predictions (majority voting)
+  - **Signal**: BUY if ≥2 models predict UP, else HOLD/SELL
+
+- **Firebase Storage**:
+  - Saves prediction results to Firestore
+  - Updates position data
+  - Records trade history
+
+**Output**: Boolean (True = BUY, False = HOLD)
+
+**Called by**: Cloud Run `/weekday` endpoint (automated every 15 minutes)
+
+### 3. **backtest()**
+
+Generates historical predictions for analysis:
+
+- Loads 50 days of 15-minute data
+- Generates predictions for each candle
+- Returns DataFrame with:
+  - Date, Close price
+  - Individual model predictions
+  - Aggregated signal (Result_Sum)
+
+### 4. **calculate_profit(df_results)**
+
+Calculates P&L from backtest results:
+
+- Simulates trades: Entry on BUY signal, Exit on SELL signal
+- Calculates profit per trade
+- Returns total cumulative profit
+
+## 🚢 Deployment
+
+### Prerequisites
+
+1. **Google Cloud SDK**: Install and authenticate
+
+   ```bash
+   gcloud auth login
+   gcloud config set project autotrader-5998a
+   ```
+
+2. **Firebase Admin SDK**: Service account key
+
+   - Place `lib/autotrader.json` in the `lib/` directory
+   - Or use default credentials in Cloud Run
+
+3. **Docker**: For building container images
+
+### Deploy to Cloud Run
+
+**Option 1: Using deployment script (Recommended)**
+
+```bash
+cd QuantModelBackend
+chmod +x deploy_cloud_run.sh
+./deploy_cloud_run.sh
 ```
 
-### Getting Tomorrow's Signal
+**Option 2: Manual deployment**
 
-```python
-from main import make_predictions_on_next_data
-should_buy = make_predictions_on_next_data()  # True = BUY, False = HOLD
+```bash
+# Build and deploy
+gcloud builds submit --tag gcr.io/autotrader-5998a/trading-predictions
+gcloud run deploy trading-predictions \
+  --image gcr.io/autotrader-5998a/trading-predictions \
+  --platform managed \
+  --region us-central1 \
+  --memory 2Gi \
+  --cpu 2 \
+  --timeout 3600 \
+  --allow-unauthenticated
 ```
 
-## Configuration
+### Setup Cloud Scheduler
 
-Edit `config.py` to customize:
+After deploying Cloud Run, set up automated scheduling:
 
-- `CHECKPOINT_DIR`: Where trained models are saved
-- Data parameters (ticker, interval, look-back period)
+```bash
+chmod +x setup_cloud_run_schedulers.sh
+./setup_cloud_run_schedulers.sh
+```
 
-## Model Architecture
+This creates a Cloud Scheduler job that:
+
+- Triggers every 15 minutes during market hours
+- Schedule: `1,16,31,46 8-16 * * 1-5` (CST, Monday-Friday)
+- Calls `/weekday` endpoint on Cloud Run service
+
+### Verify Deployment
+
+1. **Check Cloud Run service**:
+
+   ```bash
+   gcloud run services describe trading-predictions --region us-central1
+   ```
+
+2. **View logs**:
+
+   ```bash
+   gcloud run services logs read trading-predictions --region us-central1 --limit 50
+   ```
+
+3. **Test manually**:
+   ```bash
+   curl -X POST https://trading-predictions-xxx.run.app/weekday
+   ```
+
+## 🔥 Firebase Integration
+
+### Firestore Collections
+
+**`positions/{strategy_name}`**:
+
+- `current_position`: Current holding (shares)
+- `running_pnl`: Unrealized P&L
+- `realized_pnl`: Total realized profit/loss
+- `data`: 15-minute candlestick data
+- `history_trades`: Completed trade history
+- `params`: Model parameters (MA periods, etc.)
+
+**`strategies/{strategy_name}`**:
+
+- Strategy metadata and configuration
+- Model parameters
+- Performance metrics
+
+### Firebase Storage
+
+**`models/`**:
+
+- `{model_name}_{model_number}.pth`: PyTorch model weights
+- Models are uploaded after training
+- Downloaded on-demand for predictions
+
+### Firebase Initialization
+
+The system uses `lib/firebase_init.py` which:
+
+- Automatically detects local vs. cloud environment
+- Uses service account key locally (`lib/autotrader.json`)
+- Uses default credentials in Cloud Run
+- Handles lazy initialization to prevent startup errors
+
+## ⏰ Automated Scheduling
+
+### Current Schedule
+
+**Weekday Predictions**:
+
+- **Frequency**: Every 15 minutes
+- **Hours**: 8:01 AM - 4:46 PM CST
+- **Days**: Monday - Friday
+- **Cron**: `1,16,31,46 8-16 * * 1-5`
+- **Endpoint**: `/weekday`
+- **Function**: `make_predictions_on_next_data()`
+
+### Scheduler Configuration
+
+Managed via `setup_cloud_run_schedulers.sh`:
+
+- Creates HTTP-triggered Cloud Scheduler job
+- Uses OIDC authentication
+- 10-minute timeout
+- 3 retry attempts
+
+## 💻 Local Development
+
+### Setup
+
+1. **Install dependencies**:
+
+   ```bash
+   cd QuantModelBackend
+   python -m venv .venv
+   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+
+2. **Configure Firebase**:
+
+   - Place `autotrader.json` in `lib/` directory
+   - Or set `GOOGLE_APPLICATION_CREDENTIALS` environment variable
+
+3. **Run locally**:
+   ```python
+   from main import make_predictions_on_next_data
+   result = make_predictions_on_next_data()
+   print(f"Should buy: {result}")
+   ```
+
+### Testing Cloud Run Locally
+
+```bash
+# Install functions-framework
+pip install functions-framework
+
+# Run locally
+functions-framework --target=run_server --source=cloud_run_server.py --port=8080
+
+# Test endpoint
+curl -X POST http://localhost:8080/weekday
+```
+
+## 🌐 API Endpoints
+
+### Cloud Run Endpoints
+
+**`POST /weekday`**
+
+- Runs `make_predictions_on_next_data()`
+- Returns JSON response with status
+- Called by Cloud Scheduler
+
+**`GET /health`**
+
+- Health check endpoint
+- Returns `{"status": "healthy"}`
+
+**Response Format**:
+
+```json
+{
+  "status": "success",
+  "message": "Weekday predictions completed and saved to Firebase",
+  "timestamp": "2025-12-30T14:30:00"
+}
+```
+
+## ⚙️ Configuration
+
+### Environment Variables
+
+- `GOOGLE_CLOUD_PROJECT`: Project ID (default: `autotrader-5998a`)
+- `GOOGLE_APPLICATION_CREDENTIALS`: Path to service account key (local only)
+- `PORT`: Server port (default: `8080`)
+
+### Model Configuration
+
+Edit constants in `main.py`:
+
+- `MODEL_TICKER`: Stock symbol (default: `"AAPL"`)
+- `INTERVAL`: Data interval (default: `"15m"`)
+- `MV_LOW_RANGE`, `MV_HIGH_RANGE`: Moving average ranges
+- `LOOKBACK_PERIODS_RANGE`: LSTM sequence length range
+- `SIMULATIONS`: Number of stability tests (default: `100`)
+
+### Cloud Run Configuration
+
+Edit `deploy_cloud_run.sh`:
+
+- `PROJECT_ID`: Google Cloud project ID
+- `REGION`: Deployment region
+- `SERVICE_NAME`: Cloud Run service name
+- `MEMORY`: Container memory (default: `2Gi`)
+- `CPU`: Container CPU (default: `2`)
+- `TIMEOUT`: Request timeout (default: `3600s`)
+
+## 📊 Model Architecture
 
 **LSTM_Strategy_A**:
 
-- Input: 3 features (MV_Change_Percent, Volume_Change, Direction)
-- Hidden: 64 units with dropout
-- Output: 1 (binary classification: UP/DOWN)
-- Loss: Binary Cross-Entropy
+- **Input**: 3 features (MV_Change_Percent, Volume_Change, Direction)
+- **Architecture**:
+  - LSTM layer: 64 hidden units
+  - Dropout: 0.2
+  - Fully connected output layer
+- **Output**: Binary classification (0 = DOWN, 1 = UP)
+- **Loss**: Binary Cross-Entropy
+- **Optimizer**: Adam
 
-## Data Source
+## 📈 Data Source
 
-- **Provider**: yfinance (Yahoo Finance)
-- **Ticker**: AAPL
+- **Provider**: yfinance (Yahoo Finance API)
+- **Ticker**: AAPL (configurable)
 - **Interval**: 15-minute candles
-- **Lookback**: 50 days for backtesting, 1 day for prediction
+- **Lookback**:
+  - Training: 50 days
+  - Prediction: 1 day (latest data)
 
-## Performance Metrics
+## 🔍 Monitoring & Logging
 
-- **Accuracy**: % of correct price direction predictions
-- **Stability**: Standard deviation across test runs (lower = better)
-- **Profit**: Total P&L from simulated trades on historical data
+### Cloud Run Logs
 
-## Future Improvements
+View logs in Google Cloud Console:
 
-- [ ] Multi-symbol support
-- [ ] Risk management (stop-loss, position sizing)
-- [ ] Real-time data feeds
-- [ ] Transaction costs in P&L calculation
-- [ ] Walk-forward validation for robustness
-- [ ] Custom commission/slippage modeling
+```bash
+gcloud run services logs read trading-predictions --region us-central1
+```
 
-## Dependencies
+### Firebase Console
+
+- **Firestore**: Monitor position updates and trade history
+- **Storage**: Check model uploads/downloads
+- **Usage**: Track API calls and data reads
+
+## 🛠️ Troubleshooting
+
+### Common Issues
+
+**1. Model not found error**
+
+- Ensure models are uploaded to Firebase Storage
+- Run `LSTM_Strategy_A_Selection()` to train and upload models
+
+**2. Firebase initialization error**
+
+- Check service account key exists (`lib/autotrader.json`)
+- Verify Firebase Admin SDK credentials
+- Check project ID matches in `firebase_init.py`
+
+**3. Cloud Run deployment fails**
+
+- Verify Dockerfile is correct
+- Check `requirements.txt` has all dependencies
+- Ensure Cloud Build API is enabled
+
+**4. Scheduler not triggering**
+
+- Verify Cloud Scheduler job exists
+- Check job schedule is correct
+- Verify Cloud Run service URL is correct
+- Check OIDC service account permissions
+
+**5. Timeout errors**
+
+- Increase Cloud Run timeout (max: 3600s)
+- Check prediction function isn't hanging
+- Review logs for slow operations
+
+## 📦 Dependencies
 
 See `requirements.txt` for full list:
 
-- `torch`: Deep learning framework
-- `yfinance`: Stock data
-- `pandas`: Data manipulation
-- `numpy`: Numerical computing
+- `torch>=2.0.0`: PyTorch deep learning framework
+- `yfinance>=0.2.0`: Stock market data
+- `pandas>=1.3.0`: Data manipulation
+- `numpy>=1.21.0`: Numerical computing
+- `firebase-admin>=6.5.0`: Firebase integration
+- `functions-framework>=3.0.0`: Cloud Run server
+- `scikit-learn>=1.0.0`: Feature scaling
+- `pytz>=2021.3`: Timezone handling
+
+## 🔐 Security
+
+- Service account keys stored securely (not in git)
+- Cloud Run uses OIDC authentication for scheduler
+- Firebase security rules restrict access
+- Environment variables for sensitive data
+
+## 📝 License
+
+Private project - All rights reserved
 
 ---
 
-**Last Updated**: December 2025
+**Last Updated**: December 2025  
+**Version**: 1.0.0  
+**Status**: Production

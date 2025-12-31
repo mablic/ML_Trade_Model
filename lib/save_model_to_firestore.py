@@ -36,10 +36,23 @@ def download_model_from_firebase(firebase_path: str, model_number: int):
         # Download from Firebase Storage into memory
         blob_path = f"models/{firebase_path}_{model_number}.pth"
         blob = bucket.blob(blob_path)
+        
+        # Check if blob exists
+        if not blob.exists():
+            raise FileNotFoundError(f"Model file not found: {blob_path}")
+        
         model_bytes = blob.download_as_bytes()
+        
+        # Validate that we got actual data
+        if not model_bytes or len(model_bytes) == 0:
+            raise ValueError(f"Downloaded model file is empty: {blob_path}")
+        
         return model_bytes
     except Exception as e:
-        return None
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(f"Error downloading model {firebase_path}_{model_number}: {str(e)}", exc_info=True)
+        raise  # Re-raise instead of returning None
 
 
 if __name__ == '__main__':

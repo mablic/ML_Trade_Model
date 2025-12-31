@@ -96,6 +96,7 @@ def save_position_to_firebase(strategy_name: str, data: dict, ticker: str, start
 
                     elif current_position != 0:
                         running_pnl = (data['close'] - entry_price) * trade_size
+                        collection_data['trade_position'] = ''
                 else:
                     if data['trade_position'] == 'BUY':
                         running_pnl = 0.0
@@ -109,6 +110,7 @@ def save_position_to_firebase(strategy_name: str, data: dict, ticker: str, start
                         }
                     elif current_position != 0:
                         running_pnl = (data['close'] - entry_price) * trade_size
+                        collection_data['trade_position'] = ''
                 db.collection('positions').document(strategy_name).update({
                     'end_date': end_date,
                     'current_position': current_position,

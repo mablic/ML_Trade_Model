@@ -6,17 +6,18 @@
       "ignore": [
         "venv",
         ".venv",
+        ".venv/**",
         ".git",
+        ".git/**",
         "firebase-debug.log",
         "firebase-debug.*.log",
         "*.local",
         "checkpoints/**",
-        "models/**",
-        "training/**",
-        "strategies/**",
-        "*.pth",
+        "README.md",
         "logs/**",
-        ".DS_Store"
+        ".DS_Store",
+        "__pycache__/**",
+        "*.pyc"
       ],
       "source": ".",
       "runtime": "python313"

@@ -23,7 +23,7 @@ from lib.save_model_to_firestore import (
     download_model_from_firebase,
 )
 
-CHECKPOINT_DIR = 'QuantModelBackend/checkpoints'
+# CHECKPOINT_DIR = 'QuantModelBackend/checkpoints'
 
 class Trainer(nn.Module):
   
@@ -31,14 +31,14 @@ class Trainer(nn.Module):
     self,
     data: pd.DataFrame = None,
     device: str = 'cpu',
-    checkpoint_dir: str = CHECKPOINT_DIR
+    # checkpoint_dir: str = 'CHECKPOINT_DIR'
   ):
     super().__init__()
     self.data = data
     self.device = device
-    self.checkpoint_dir = checkpoint_dir
+    # self.checkpoint_dir = checkpoint_dir
     
-    os.makedirs(checkpoint_dir, exist_ok=True)
+    # os.makedirs(checkpoint_dir, exist_ok=True)
     # os.makedirs(os.path.join(checkpoint_dir, 'model_params.txt'), exist_ok=True)
 
   def setup_model(self, model, optimizer, criterion):
@@ -51,9 +51,9 @@ class MLP_Trainer(Trainer):
     self, 
     data: pd.DataFrame = None, 
     device: str = 'cpu', 
-    checkpoint_dir: str = CHECKPOINT_DIR
+    # checkpoint_dir: str = CHECKPOINT_DIR
   ):
-    super().__init__(data, device, checkpoint_dir)
+    super().__init__(data, device)
 
   def setup_training_data(self, data, lookback_periods=3, test_split=0.8):
     x, y = [], []
@@ -101,9 +101,9 @@ class LSTM_Trainer(Trainer):
       self, 
       data: pd.DataFrame = None, 
       device: str = 'cpu', 
-      checkpoint_dir: str = CHECKPOINT_DIR
+      # checkpoint_dir: str = CHECKPOINT_DIR
     ):
-      super().__init__(data, device, checkpoint_dir)
+      super().__init__(data, device)
 
   def setup_training_data(self, 
       data: pd.DataFrame, 
@@ -200,6 +200,13 @@ class LSTM_Trainer(Trainer):
   def load_model(self, model_name: str, model_number: int):
     # Download model bytes from Firebase
     model_bytes = download_model_from_firebase(model_name, model_number)
+    
+    # Validate model_bytes before using
+    if model_bytes is None:
+      raise ValueError(f"Failed to download model {model_name}_{model_number}: download returned None")
+    
+    if len(model_bytes) == 0:
+      raise ValueError(f"Downloaded model {model_name}_{model_number} is empty")
     
     # Load using torch.load
     buffer = io.BytesIO(model_bytes)

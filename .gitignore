@@ -40,3 +40,17 @@ checkpoints/
 # logs
 logs/
 *.log
+
+# firebase
+firebase.json
+.firebaserc
+
+# gcloud
+.gcloudignore
+
+# docker
+Dockerfile
+docker-compose.yml
+
+# dockerignore
+.dockerignore

@@ -1,6 +1,6 @@
 from data import DataLoader
 from models import LSTM_Strategy_A
-from training import MLP_Trainer, LSTM_Trainer, CHECKPOINT_DIR
+from training import MLP_Trainer, LSTM_Trainer
 from datetime import datetime, timedelta
 import torch
 import numpy as np
@@ -160,7 +160,7 @@ def LSTM_Strategy_A_Selection():
     params = {f"params{i+1}": f"{mv_low},{mv_high},{lookback_periods}"}
     lstm_trainer.save_model(params, MODEL_NAME, i+1)
     print(f"Saved model: mv_low={mv_low}, mv_high={mv_high}, lookback={lookback_periods}")
-    
+
 def load_next_data(mv_low: int, mv_high: int):
   end_date = datetime.now() + timedelta(days=1)
   start_date = end_date - timedelta(days=7)
@@ -179,97 +179,97 @@ def load_next_data(mv_low: int, mv_high: int):
 
   return data.iloc[-1]
 
-def backtest():
-  end_date = datetime.now()
-  start_date = end_date - timedelta(days=50)
+# def backtest():
+#   end_date = datetime.now()
+#   start_date = end_date - timedelta(days=50)
 
-  data_loader = get_data(
-    ticker=MODEL_TICKER,
-    interval=INTERVAL,
-    start_date=start_date,
-    end_date=end_date
-  )
-  data = data_loader.get_df()
-  data = data.dropna()
+#   data_loader = get_data(
+#     ticker=MODEL_TICKER,
+#     interval=INTERVAL,
+#     start_date=start_date,
+#     end_date=end_date
+#   )
+#   data = data_loader.get_df()
+#   data = data.dropna()
 
-  params = []
-  with open(os.path.join(CHECKPOINT_DIR, 'model_params.txt'), 'r') as f:
-    for line in f:
-      mv_low, mv_high, lookback_periods = line.split(',')
-      params.append([int(mv_low), int(mv_high), int(lookback_periods)])
+#   params = []
+#   with open(os.path.join(CHECKPOINT_DIR, 'model_params.txt'), 'r') as f:
+#     for line in f:
+#       mv_low, mv_high, lookback_periods = line.split(',')
+#       params.append([int(mv_low), int(mv_high), int(lookback_periods)])
 
 
-  results = {}
-  highest_param = 0
-  for idx, param in enumerate(params):
-    mv_low, mv_high, lookback_periods = param
-    highest_param = max(highest_param, mv_low, mv_high)
-    data['MV_Low_' + str(mv_low)] = data['Close'].rolling(window=mv_low).mean().shift(1)
-    data['MV_High_' + str(mv_high)] = data['Close'].rolling(window=mv_high).mean().shift(1)
-    data['MV_Change_' + str(mv_low) + '_' + str(mv_high)] = data['MV_High_' + str(mv_high)] - data['MV_Low_' + str(mv_low)]
-    data['MV_Change_Percent_' + str(mv_low) + '_' + str(mv_high)] = data['MV_Change_' + str(mv_low) + '_' + str(mv_high)] / data['MV_Low_' + str(mv_low)]
+#   results = {}
+#   highest_param = 0
+#   for idx, param in enumerate(params):
+#     mv_low, mv_high, lookback_periods = param
+#     highest_param = max(highest_param, mv_low, mv_high)
+#     data['MV_Low_' + str(mv_low)] = data['Close'].rolling(window=mv_low).mean().shift(1)
+#     data['MV_High_' + str(mv_high)] = data['Close'].rolling(window=mv_high).mean().shift(1)
+#     data['MV_Change_' + str(mv_low) + '_' + str(mv_high)] = data['MV_High_' + str(mv_high)] - data['MV_Low_' + str(mv_low)]
+#     data['MV_Change_Percent_' + str(mv_low) + '_' + str(mv_high)] = data['MV_Change_' + str(mv_low) + '_' + str(mv_high)] / data['MV_Low_' + str(mv_low)]
   
-  data['Volume_Change'] = data['Volume'].shift(1) / data['Volume'].shift(2)
-  data['Direction'] = np.where(data['Close'].shift(1) > data['Close'].shift(2), 1, 0)
-  data['Target_Direction'] = np.where(data['Close'] > data['Close'].shift(1), 1, 0)
-  data = data.dropna()
+#   data['Volume_Change'] = data['Volume'].shift(1) / data['Volume'].shift(2)
+#   data['Direction'] = np.where(data['Close'].shift(1) > data['Close'].shift(2), 1, 0)
+#   data['Target_Direction'] = np.where(data['Close'] > data['Close'].shift(1), 1, 0)
+#   data = data.dropna()
 
-  for idx, param in enumerate(params):
-    mv_low, mv_high, lookback_periods = param
-    for i in range(len(data)):
-      if i <= highest_param:
-        continue
-      date_idx = data.index[i]
-      each_data = data.iloc[i] 
-      result = make_prediction(each_data, idx+1, f"MV_Change_Percent_{mv_low}_{mv_high}", f"Volume_Change", f"Direction")
-      if date_idx not in results:
-        results[date_idx] = {
-          'Close': data.iloc[i]['Close'],
-          'Result': str(result)
-        }
-      else:
-        results[date_idx]['Result'] += ',' + str(result)
+#   for idx, param in enumerate(params):
+#     mv_low, mv_high, lookback_periods = param
+#     for i in range(len(data)):
+#       if i <= highest_param:
+#         continue
+#       date_idx = data.index[i]
+#       each_data = data.iloc[i] 
+#       result = make_prediction(each_data, idx+1, f"MV_Change_Percent_{mv_low}_{mv_high}", f"Volume_Change", f"Direction")
+#       if date_idx not in results:
+#         results[date_idx] = {
+#           'Close': data.iloc[i]['Close'],
+#           'Result': str(result)
+#         }
+#       else:
+#         results[date_idx]['Result'] += ',' + str(result)
 
-  df_results = pd.DataFrame.from_dict(results, orient='index')
-  df_results['Result_Sum'] = df_results['Result'].apply(lambda x: 1 if sum(map(int, x.split(','))) >= 2 else 0)
+#   df_results = pd.DataFrame.from_dict(results, orient='index')
+#   df_results['Result_Sum'] = df_results['Result'].apply(lambda x: 1 if sum(map(int, x.split(','))) >= 2 else 0)
 
-  return df_results
+#   return df_results
 
-def backtest_calculate_profit(lagging_periods: int = 0):
+# def backtest_calculate_profit(lagging_periods: int = 0):
 
-  df_results = backtest()
-  profit = 0
-  entry_price = 0
-  entry_date = None
-  total_profit = 0
-  lagging_count = 0
-  trades = []
+#   df_results = backtest()
+#   profit = 0
+#   entry_price = 0
+#   entry_date = None
+#   total_profit = 0
+#   lagging_count = 0
+#   trades = []
 
-  for i in range(len(df_results)):
-    row = df_results.iloc[i]
-    current_date = df_results.index[i]
+#   for i in range(len(df_results)):
+#     row = df_results.iloc[i]
+#     current_date = df_results.index[i]
     
-    if entry_price == 0 and row['Result_Sum'] == 1 and lagging_count == lagging_periods:
-      # OPEN POSITION
-      entry_price = row['Close']
-      entry_date = current_date
+#     if entry_price == 0 and row['Result_Sum'] == 1 and lagging_count == lagging_periods:
+#       # OPEN POSITION
+#       entry_price = row['Close']
+#       entry_date = current_date
       
-      trades.append({'entry': entry_price, 'date': entry_date})
+#       trades.append({'entry': entry_price, 'date': entry_date})
       
-    elif entry_price != 0 and row['Result_Sum'] == 0 and lagging_count == lagging_periods:
-      # CLOSE POSITION
-      exit_price = row['Close']
-      profit = exit_price - entry_price
-      total_profit += profit
+#     elif entry_price != 0 and row['Result_Sum'] == 0 and lagging_count == lagging_periods:
+#       # CLOSE POSITION
+#       exit_price = row['Close']
+#       profit = exit_price - entry_price
+#       total_profit += profit
       
-      entry_price = 0
-      entry_date = None
-      lagging_count = 0
+#       entry_price = 0
+#       entry_date = None
+#       lagging_count = 0
       
-    elif entry_price != 0 and row['Result_Sum'] == 0 and lagging_count < lagging_periods:
-      lagging_count += 1
+#     elif entry_price != 0 and row['Result_Sum'] == 0 and lagging_count < lagging_periods:
+#       lagging_count += 1
   
-  return total_profit
+#   return total_profit
 
 def make_predictions_on_next_data():
   params = get_model_params_from_firebase(MODEL_NAME)
@@ -339,8 +339,8 @@ def make_prediction(
 
 
 def load_history_data():
-  end_date = datetime.now() - timedelta(days=2)
-  start_date = end_date - timedelta(days=3)
+  end_date = datetime.now() + timedelta(days=1)
+  start_date = end_date - timedelta(days=5)
 
   data_loader = get_data(
     ticker=MODEL_TICKER,
@@ -380,8 +380,9 @@ def load_history_data():
   return data
 
 if __name__ == "__main__":
-  LSTM_Strategy_A_Selection()
-  # make_predictions_on_next_data()
+  # LSTM_Strategy_A_Selection()
+  # pass
+  make_predictions_on_next_data()
   # load_history_data()
   # pass
   # for i in range(5):
