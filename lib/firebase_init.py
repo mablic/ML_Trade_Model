@@ -24,7 +24,7 @@ def _initialize_firebase():
         if os.path.exists(credentials_path):
             with open(credentials_path) as f:
                 cred_dict = json.load(f)
-                project_id = cred_dict.get('project_id', PROJECT_ID)
+            project_id = cred_dict.get('project_id', PROJECT_ID)
             
             cred = credentials.Certificate(credentials_path)
             firebase_admin.initialize_app(cred, {

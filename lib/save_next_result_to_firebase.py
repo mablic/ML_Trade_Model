@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from sklearn.preprocessing import StandardScaler
 from datetime import datetime, timedelta
 
 # Add lib directory to path
@@ -63,7 +64,6 @@ def get_strategy_collection(strategy_name: str):
     except Exception as e:
         return None
 
-
 def save_position_to_firebase(strategy_name: str, data: dict, ticker: str, start_date: str, end_date: str):
     try:
         firebase_collection = get_strategy_collection(strategy_name)
@@ -87,11 +87,12 @@ def save_position_to_firebase(strategy_name: str, data: dict, ticker: str, start
                         entry_price = 0.0
 
                         # update history_trades
+                        # IMPORTANT: Save trade_pnl (individual trade PnL), not realized_pnl (cumulative total)
                         history_trades[collection_data['date']] = {
                             'date': collection_data['date'],
                             'trade_position': 'SELL',
                             'price': data['close'],
-                            'realized_pnl': realized_pnl
+                            'realized_pnl': trade_pnl  # Save individual trade PnL, not cumulative
                         }
 
                     elif current_position != 0:

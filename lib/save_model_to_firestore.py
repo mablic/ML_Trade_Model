@@ -7,7 +7,9 @@ from pathlib import Path
 import os
 import io
 import torch
+import pickle
 from datetime import datetime
+from sklearn.preprocessing import StandardScaler
 
 # Add lib directory to path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -41,7 +43,7 @@ def download_model_from_firebase(firebase_path: str, model_number: int):
         if not blob.exists():
             raise FileNotFoundError(f"Model file not found: {blob_path}")
         
-        model_bytes = blob.download_as_bytes()
+        model_bytes = blob.download_as_bytes()  
         
         # Validate that we got actual data
         if not model_bytes or len(model_bytes) == 0:
@@ -53,6 +55,52 @@ def download_model_from_firebase(firebase_path: str, model_number: int):
         logger = logging.getLogger(__name__)
         logger.error(f"Error downloading model {firebase_path}_{model_number}: {str(e)}", exc_info=True)
         raise  # Re-raise instead of returning None
+
+def save_scaler_to_firestore_params(scaler: StandardScaler, model_name: str):
+    """Save scaler to Firebase Storage as pickled bytes (similar to model upload)"""
+    try:
+        # Convert scaler to bytes in memory
+        buffer = io.BytesIO()
+        pickle.dump(scaler, buffer)
+        buffer.seek(0)
+        
+        # Upload directly to Firebase Storage
+        blob_path = f"scalers/{model_name}.pkl"
+        blob = bucket.blob(blob_path)
+        blob.upload_from_string(buffer.read(), content_type='application/octet-stream')
+        
+        return True
+    except Exception as e:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(f"Error saving scaler for {model_name}: {str(e)}", exc_info=True)
+        return False
+
+def get_scaler_from_firestore_params(model_name: str) -> StandardScaler:
+    """Load scaler from Firebase Storage"""
+    try:
+        # Download from Firebase Storage into memory
+        blob_path = f"scalers/{model_name}.pkl"
+        blob = bucket.blob(blob_path)
+        
+        # Check if blob exists
+        if not blob.exists():
+            raise FileNotFoundError(f"Scaler file not found: {blob_path}")
+        
+        scaler_bytes = blob.download_as_bytes()
+        
+        # Validate that we got actual data
+        if not scaler_bytes or len(scaler_bytes) == 0:
+            raise ValueError(f"Downloaded scaler file is empty: {blob_path}")
+        
+        # Load scaler from bytes
+        buffer = io.BytesIO(scaler_bytes)
+        return pickle.load(buffer)
+    except Exception as e:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(f"Error loading scaler for {model_name}: {str(e)}", exc_info=True)
+        raise
 
 
 if __name__ == '__main__':

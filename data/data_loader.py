@@ -52,10 +52,10 @@ class DataLoader:
   def add_features_mv(self, low: int = 10, high: int = 20):
     low = int(low)
     high = int(high)
-    self.df['MV_Low'] = self.df['Close'].rolling(window=low).mean().shift(1)
-    self.df['MV_High'] = self.df['Close'].rolling(window=high).mean().shift(1)
-    self.df['MV_Change'] = self.df['MV_High'] - self.df['MV_Low']
-    self.df['MV_Change_Percent'] = self.df['MV_Change'] / self.df['MV_Low']
+    self.df['MV_Low'] = self.df['Close'].shift(1).rolling(window=low).mean()
+    self.df['MV_High'] = self.df['Close'].shift(1).rolling(window=high).mean()
+    self.df['MV_Change'] = self.df['MV_High'].shift(1) - self.df['MV_Low'].shift(1)
+    self.df['MV_Change_Percent'] = self.df['MV_Change'] / self.df['MV_Low'].shift(1)
 
   def add_features_volume(self):
     self.df['Volume_Change'] = self.df['Volume'].shift(1) / self.df['Volume'].shift(2)

@@ -9,4 +9,5 @@ apscheduler>=3.10.0
 massive>=0.1.0
 pytz>=2021.3
 scikit-learn>=1.0.0
+akshare>=1.12.0
 
