@@ -193,35 +193,59 @@ class MLP_Trainer(Trainer):
     excluded_cols=['close','time','log_return'],
     model_name: str = None
   ):
-    if data is None:
-      raise ValueError("Data is required")
+    import logging
+    logger = logging.getLogger(__name__)
     
-    # Load scaler if not available
-    if not hasattr(self, 'scaler') or self.scaler is None:
-      if model_name is None:
-        raise ValueError("Scaler not found and model_name not provided. Please call setup_training_data() first or provide model_name.")
-      try:
-        self.scaler = get_scaler_from_firestore_params(model_name)
-      except Exception as e:
-        raise ValueError(f"Could not load scaler for {model_name}: {str(e)}")
-    
-    feature_cols = [col for col in data.columns if col not in excluded_cols]
-    X = data[feature_cols]  # Keep as DataFrame to match how scaler was fitted (with feature names)
-    
-    X_scaled = self.scaler.transform(X)  # Pass DataFrame directly to avoid feature name mismatch warning
-    
-    X_tensor = torch.FloatTensor(X_scaled)
-    
-    self.model.eval()
-    with torch.no_grad():
-        y_pred = self.model(X_tensor)
-    
-    current_price = data['close'].iloc[-1] if hasattr(data, 'iloc') else data['close']
-    predicted_log_return = y_pred[-1].item() if len(y_pred.shape) > 0 else y_pred.item()
-    
-    next_price = current_price * np.exp(predicted_log_return)
-    
-    return next_price
+    try:
+      logger.info("🔮 get_next_price called")
+      if data is None:
+        raise ValueError("Data is required")
+      
+      logger.info(f"📊 Data shape: {data.shape if hasattr(data, 'shape') else 'N/A'}, columns: {list(data.columns) if hasattr(data, 'columns') else 'N/A'}")
+      
+      # Load scaler if not available
+      if not hasattr(self, 'scaler') or self.scaler is None:
+        logger.info("📥 Scaler not found, loading from Firebase...")
+        if model_name is None:
+          raise ValueError("Scaler not found and model_name not provided. Please call setup_training_data() first or provide model_name.")
+        try:
+          self.scaler = get_scaler_from_firestore_params(model_name)
+          logger.info("✅ Scaler loaded successfully")
+        except Exception as e:
+          logger.error(f"❌ Failed to load scaler: {str(e)}")
+          raise ValueError(f"Could not load scaler for {model_name}: {str(e)}")
+      else:
+        logger.info("✅ Scaler already available")
+      
+      feature_cols = [col for col in data.columns if col not in excluded_cols]
+      logger.info(f"📊 Feature columns ({len(feature_cols)}): {feature_cols[:5]}...")
+      X = data[feature_cols]  # Keep as DataFrame to match how scaler was fitted (with feature names)
+      
+      logger.info("🔢 Scaling features...")
+      X_scaled = self.scaler.transform(X)  # Pass DataFrame directly to avoid feature name mismatch warning
+      logger.info(f"✅ Features scaled: shape {X_scaled.shape}")
+      
+      X_tensor = torch.FloatTensor(X_scaled)
+      
+      logger.info("🤖 Running model prediction...")
+      self.model.eval()
+      with torch.no_grad():
+          y_pred = self.model(X_tensor)
+      logger.info(f"✅ Model prediction complete: {y_pred}")
+      
+      current_price = data['close'].iloc[-1] if hasattr(data, 'iloc') else data['close']
+      logger.info(f"💰 Current price: {current_price}")
+      
+      predicted_log_return = y_pred[-1].item() if len(y_pred.shape) > 0 else y_pred.item()
+      logger.info(f"📈 Predicted log return: {predicted_log_return}")
+      
+      next_price = current_price * np.exp(predicted_log_return)
+      logger.info(f"✅ Next price calculated: {next_price}")
+      
+      return next_price
+    except Exception as e:
+      logger.error(f"❌ Error in get_next_price: {str(e)}", exc_info=True)
+      raise
 
 class LSTM_Trainer(Trainer):
   def __init__(

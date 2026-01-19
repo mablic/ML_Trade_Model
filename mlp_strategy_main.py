@@ -6,6 +6,7 @@ import torch.nn as nn
 import torch.optim as optim
 import akshare as ak
 import random
+import logging
 from data.data_loader_akshare import DataLoader_Akshare
 from models.mlp_strategy_a import MLP_Strategy_A
 from training.trainer import MLP_Trainer
@@ -13,6 +14,9 @@ from sklearn.metrics import r2_score
 from datetime import datetime, timedelta
 from sklearn.preprocessing import StandardScaler
 from lib.save_next_result_to_firebase import save_position_to_firebase
+
+# Configure logging
+logger = logging.getLogger(__name__)
 
 MODEL_TICKER = "105.TSLA"
 MODEL_NAME = f"MLP_Strategy_A"
@@ -72,62 +76,90 @@ def load_next_data():
 
 def make_predictions_on_next_data():
   """Make prediction on next data and save to Firebase"""
-  # Load the latest data
-  data = load_next_data()
-  
-  # Get the most recent row (last candle)
-  latest_data = data.iloc[-1]
-  
-  # Setup model and trainer
-  excluded_cols = ['close', 'time', 'log_return']
-  feature_cols = [col for col in data.columns if col not in excluded_cols]
-  feature_size = len(feature_cols)
-  
-  model = MLP_Strategy_A(feature_size=feature_size, hidden_size=64, output_size=1, dropout_rate=0.3, adjust_std=1)
-  optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
-  criterion = torch.nn.MSELoss()
-  mlp_trainer = MLP_Trainer(data=data)
-  mlp_trainer.setup_model(model, optimizer, criterion)
-  mlp_trainer.load_model(model_name=f'{MODEL_NAME}_{MODEL_TICKER}', model_number=1)
-  
-  # Predict next price
-  next_price = mlp_trainer.get_next_price(data.iloc[-1:], model_name=f'{MODEL_NAME}_{MODEL_TICKER}')
-  
-  # Get current price
-  current_price = latest_data['close']
-  
-  # Determine trade decision: BUY if next price > current price, else SELL
-  trade_decision = 'BUY' if next_price > current_price else 'SELL'
-  
-  # Format date string
-  date_key = latest_data['time'].strftime('%Y-%m-%d %H:%M:%S') if hasattr(latest_data['time'], 'strftime') else str(latest_data['time'])
-  
-  # Prepare candle data in the format expected by save_position_to_firebase
-  candle_data = {
-    'date': date_key,
-    'open': float(latest_data['open']),
-    'high': float(latest_data['high']),
-    'low': float(latest_data['low']),
-    'close': float(latest_data['close']),
-    'volume': float(latest_data['volume']),
-    'trade_position': trade_decision,
-  }
-  
-  # Save to Firebase
-  save_position_to_firebase(
-    f'{MODEL_NAME}_{MODEL_TICKER}',
-    candle_data,
-    MODEL_TICKER,
-    date_key,
-    date_key
-  )
-  
-  return {
-    'date': date_key,
-    'current_price': current_price,
-    'predicted_next_price': next_price,
-    'trade_decision': trade_decision
-  }
+  try:
+    logger.info("📊 Starting MLP prediction process...")
+    
+    # Load the latest data
+    logger.info("📥 Loading latest data...")
+    data = load_next_data()
+    logger.info(f"✅ Data loaded: {len(data)} rows, columns: {list(data.columns)[:5]}...")
+    
+    # Get the most recent row (last candle)
+    latest_data = data.iloc[-1]
+    logger.info(f"📈 Latest candle: {latest_data['time'] if 'time' in latest_data else 'N/A'}, Close: {latest_data['close'] if 'close' in latest_data else 'N/A'}")
+    
+    # Setup model and trainer
+    logger.info("🤖 Setting up model and trainer...")
+    excluded_cols = ['close', 'time', 'log_return']
+    feature_cols = [col for col in data.columns if col not in excluded_cols]
+    feature_size = len(feature_cols)
+    logger.info(f"📊 Feature size: {feature_size}, Feature columns: {len(feature_cols)}")
+    
+    model = MLP_Strategy_A(feature_size=feature_size, hidden_size=64, output_size=1, dropout_rate=0.3, adjust_std=1)
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+    criterion = torch.nn.MSELoss()
+    mlp_trainer = MLP_Trainer(data=data)
+    mlp_trainer.setup_model(model, optimizer, criterion)
+    logger.info("📥 Loading model from Firebase...")
+    mlp_trainer.load_model(model_name=f'{MODEL_NAME}_{MODEL_TICKER}', model_number=1)
+    logger.info("✅ Model loaded successfully")
+    
+    # Predict next price
+    logger.info("🔮 Making prediction...")
+    next_price = mlp_trainer.get_next_price(data.iloc[-1:], model_name=f'{MODEL_NAME}_{MODEL_TICKER}')
+    logger.info(f"✅ Prediction complete: next_price = {next_price}")
+    
+    # Get current price
+    current_price = latest_data['close']
+    logger.info(f"💰 Current price: {current_price}")
+    
+    # Determine trade decision: BUY if next price > current price, else SELL
+    trade_decision = 'BUY' if next_price > current_price else 'SELL'
+    logger.info(f"📊 Trade decision: {trade_decision} (next_price: {next_price} vs current: {current_price})")
+    
+    # Format date string
+    date_key = latest_data['time'].strftime('%Y-%m-%d %H:%M:%S') if hasattr(latest_data['time'], 'strftime') else str(latest_data['time'])
+    logger.info(f"📅 Date key: {date_key}")
+    
+    # Prepare candle data in the format expected by save_position_to_firebase
+    candle_data = {
+      'date': date_key,
+      'open': float(latest_data['open']),
+      'high': float(latest_data['high']),
+      'low': float(latest_data['low']),
+      'close': float(latest_data['close']),
+      'volume': float(latest_data['volume']),
+      'trade_position': trade_decision,
+    }
+    logger.info(f"📦 Prepared candle data: {candle_data}")
+    
+    # Save to Firebase
+    logger.info("🔥 Saving to Firebase...")
+    result = save_position_to_firebase(
+      f'{MODEL_NAME}_{MODEL_TICKER}',
+      candle_data,
+      MODEL_TICKER,
+      date_key,
+      date_key
+    )
+    
+    if result is False:
+      logger.error("❌ Failed to save to Firebase (returned False)")
+    else:
+      logger.info("✅ Successfully saved to Firebase")
+    
+    result_data = {
+      'date': date_key,
+      'current_price': current_price,
+      'predicted_next_price': next_price,
+      'trade_decision': trade_decision
+    }
+    logger.info(f"✅ Prediction process completed: {result_data}")
+    return result_data
+    
+  except Exception as e:
+    logger.error(f"❌ Error in make_predictions_on_next_data: {str(e)}", exc_info=True)
+    raise
 
 def load_history_data():
   """Load historical data and save to Firebase - only last 20 data points"""
@@ -180,3 +212,4 @@ if __name__ == "__main__":
   # result = make_predictions_on_next_data()
   # print(f"Prediction result: {result}")
   load_history_data()
+  # pass

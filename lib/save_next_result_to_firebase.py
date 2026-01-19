@@ -2,11 +2,15 @@ import sys
 from pathlib import Path
 from sklearn.preprocessing import StandardScaler
 from datetime import datetime, timedelta
+import logging
 
 # Add lib directory to path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from firebase_init import db
+
+# Configure logging
+logger = logging.getLogger(__name__)
 
 def create_strategy_collection(strategy_name: str, ticker: str, start_date: str, end_date: str):
     """
@@ -66,8 +70,10 @@ def get_strategy_collection(strategy_name: str):
 
 def save_position_to_firebase(strategy_name: str, data: dict, ticker: str, start_date: str, end_date: str):
     try:
+        logger.info(f"🔥 save_position_to_firebase called: strategy={strategy_name}, ticker={ticker}, date={data.get('date', 'N/A')}")
         firebase_collection = get_strategy_collection(strategy_name)
         if firebase_collection:
+            logger.info(f"📄 Found existing collection for {strategy_name}")
             if firebase_collection['end_date'] <= end_date:
                 collection_data = create_data_collection(data)
 
@@ -120,13 +126,35 @@ def save_position_to_firebase(strategy_name: str, data: dict, ticker: str, start
                     'realized_pnl': realized_pnl,
                     'history_trades': history_trades
                 })
-                db.collection('positions').document(strategy_name).set({
-                    'data': {
-                        collection_data['date']: collection_data
-                    }
-                }, merge=True)
+                
+                # Get existing data to check size and clean if needed
+                existing_data = firebase_collection.get('data', {})
+                
+                # Check if data size exceeds 900 entries, if so remove oldest 200
+                CLEANUP_THRESHOLD = 900
+                CLEANUP_COUNT = 200
+                
+                if len(existing_data) >= CLEANUP_THRESHOLD:
+                    logger.info(f"🧹 Data size ({len(existing_data)}) exceeds threshold ({CLEANUP_THRESHOLD}), cleaning oldest {CLEANUP_COUNT} entries...")
+                    # Sort dates (oldest first) and remove first 200
+                    sorted_dates = sorted(existing_data.keys())
+                    dates_to_remove = sorted_dates[:CLEANUP_COUNT]
+                    for date_key in dates_to_remove:
+                        del existing_data[date_key]
+                    logger.info(f"✅ Removed {len(dates_to_remove)} oldest entries. Remaining: {len(existing_data)}")
+                
+                # Add new entry
+                existing_data[collection_data['date']] = collection_data
+                
+                # Update with cleaned data
+                db.collection('positions').document(strategy_name).update({
+                    'data': existing_data
+                })
+                logger.info(f"✅ Successfully updated existing collection for {strategy_name}")
+                return True
 
         else:
+            logger.info(f"📝 Creating new collection for {strategy_name}")
             data_collection = create_data_collection(data)
             collection_data = create_strategy_collection(strategy_name, ticker, start_date, end_date)
 
@@ -136,8 +164,11 @@ def save_position_to_firebase(strategy_name: str, data: dict, ticker: str, start
                     data_collection['date']: data_collection
                 }
             }, merge=True)
+            logger.info(f"✅ Successfully created new collection for {strategy_name}")
+            return True
 
     except Exception as e:
+        logger.error(f"❌ Error saving to Firebase for {strategy_name}: {str(e)}", exc_info=True)
         return False
 
 

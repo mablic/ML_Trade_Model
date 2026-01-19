@@ -380,8 +380,8 @@ def load_history_data():
   return data
 
 if __name__ == "__main__":
-  # LSTM_Strategy_A_Selection()
-  pass
+  LSTM_Strategy_A_Selection()
+  # pass
   # make_predictions_on_next_data()
   # print(backtest_calculate_profit())
   # for i in range(5):
